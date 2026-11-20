@@ -1,0 +1,34 @@
+# typeside-releases 레포의 .github/workflows/discord-announce.yml 로 복사해 쓴다(이 레포에선 안 돈다).
+# 필요한 secret: DISCORD_WEBHOOK_URL
+# prerelease 로 도착할 땐 안 돌고, 손으로 정식 릴리스로 승격하는 순간(released) 한 번 돈다.
+# 그때도 그 버전이 실제 latest 가 아니면 올리지 않는다.
+name: Discord announce
+
+on:
+  release:
+    types: [released]
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          if [ "$latest" != "$TAG" ]; then echo "$TAG 는 latest 가 아니다($latest) — 건너뜀"; exit 0; fi
+          v=${TAG#v}
+          rel=$(curl -fsSL https://www.typeside.app/api/changelog/en | jq -c --arg v "$v" '.[] | select(.version == $v)')
+          [ -n "$rel" ] || { echo "변경 내역에 $v 가 없다" >&2; exit 1; }
+          if [ "$(jq '.items | length' <<<"$rel")" = 0 ]; then echo "사용자에게 보이는 변화 없음 — 건너뜀"; exit 0; fi
+          summary=$(jq -r '.summary // empty' <<<"$rel")
+          [ -n "$summary" ] || { echo "$v 에 Summary 줄이 없다" >&2; exit 1; }
+          jq -n --arg c "Version $v is now available. 🎷"$'\n\n'"$summary" '{content: $c}' \
+            | curl -fsS -H 'Content-Type: application/json' -d @- "$WEBHOOK"
